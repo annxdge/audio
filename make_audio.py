@@ -143,20 +143,29 @@ def text_files():
 
 # ---------------------------------------------------------------- the voice
 def load_pronunciations():
-    """pronunciations.txt: "Degenaar = Day-juh-nahr" makes every recording say the word that way (the site text is unchanged)."""
-    rules = []
+    """pronunciations.txt, one rule per line (the site text is never changed, only what the voice reads):
+         Degenaar = Day-juh-nahr        the voice reads the word as the spelling on the right
+         Degenaar ~ a Dutch surname...  the word stays, and the note goes to the voice whenever the word is read
+    """
+    rules, hints = [], []
     if os.path.exists(PRON_FILE):
         for line in open(PRON_FILE, encoding="utf-8"):
             line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
+            if not line or line.startswith("#"):
                 continue
-            word, say = [x.strip() for x in line.split("=", 1)]
-            if word and say:
-                rules.append((re.compile(r"(?<!\w)%s(?!\w)" % re.escape(word), re.I), say))
-    return rules
+            seps = [i for i in (line.find("="), line.find("~")) if i > 0]
+            if not seps:
+                continue
+            i = min(seps)
+            word, say = line[:i].strip(), line[i + 1:].strip()
+            if not (word and say):
+                continue
+            rx = re.compile(r"(?<!\w)%s(?!\w)" % re.escape(word), re.I)
+            (rules if line[i] == "=" else hints).append((rx, say))
+    return rules, hints
 
 
-PRONOUNCE = load_pronunciations()
+PRONOUNCE, HINTS = load_pronunciations()
 
 
 def pronounce(text):
@@ -205,14 +214,15 @@ _chosen = {"i": 0}            # which model in MODELS is working
 _style_inline = {"on": False}  # True if the model refuses the style field: the style is then given as a spoken-direction line
 
 
-def _request(client, model, voice, text):
+def _request(client, model, voice, text, extra=""):
     """Asks Gemini for speech the same way the Vespera app does: the voice goes in speech_config as a prebuilt voice."""
     from google.genai import types
+    style = (STYLE + " " + extra).strip()
     part = {"text": text}
-    if STYLE and not _style_inline["on"]:
-        part["speech_metadata"] = {"style": STYLE}
-    elif STYLE:
-        part = {"text": "Read the following aloud in this style (do not read this line): %s\n\n%s" % (STYLE, text)}
+    if style and not _style_inline["on"]:
+        part["speech_metadata"] = {"style": style}
+    elif style:
+        part = {"text": "Read the following aloud in this style (do not read this line): %s\n\n%s" % (style, text)}
     config = types.GenerateContentConfig(
         response_modalities=["AUDIO"],
         speech_config=types.SpeechConfig(
@@ -235,18 +245,18 @@ def _request(client, model, voice, text):
     return data                              # already raw samples
 
 
-def synthesize(client, voice, text):
+def synthesize(client, voice, text, extra=""):
     """One piece of text -> raw 16-bit mono PCM at 24 kHz. Tries another model if one is unavailable."""
     last = ""
     while _chosen["i"] < len(MODELS):
         model, moved = MODELS[_chosen["i"]], False
         for attempt in range(4):
             try:
-                return _request(client, model, voice, text)
+                return _request(client, model, voice, text, extra)
             except Exception as err:
                 last = str(err)
                 low = last.lower()
-                if STYLE and not _style_inline["on"] and ("speech_metadata" in low or "speechmetadata" in low
+                if (STYLE or extra) and not _style_inline["on"] and ("speech_metadata" in low or "speechmetadata" in low
                                                            or "extra" in low and "permitted" in low):
                     print("   this model does not take the style field; giving the style as a direction instead")
                     _style_inline["on"] = True
@@ -284,7 +294,8 @@ def narrate(client, voice, item, path):
     pcm = b""
     for i, piece in enumerate(chunks(item["paragraphs"])):
         print("   part %d (%d characters)" % (i + 1, len(piece)))
-        pcm += (silence if pcm else b"") + synthesize(client, voice, pronounce(piece))
+        hints = " ".join(h for rx, h in HINTS if rx.search(piece))
+        pcm += (silence if pcm else b"") + synthesize(client, voice, pronounce(piece), hints)
     to_mp3(pcm, path)
 
 
