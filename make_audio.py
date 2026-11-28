@@ -20,7 +20,9 @@ Settings (environment variables, all optional except the key):
   TTS_STYLE        a style note, e.g. "calm, warm, unhurried"      default: none
   BLOG_FEED        the blog feed                                   default: https://www.anadegenaar.com/feeds/posts/default
   LOOKBACK         how many of the newest posts to check            default: 25   (0 = all)
-  MAX_NEW          most recordings to make in one run               default: 4
+  MAX_NEW          most recordings to make in one run               default: 10
+Re-recording: list post addresses (2023-12-some-post) or text names (p-about-v2) in redo.txt, one per line.
+  Each is recorded again even though its MP3 exists, the old file is replaced in place, and the line is removed.
   OUT_DIR          where the MP3s go                                default: the folder of this file
 Run it by hand:  python make_audio.py --dry-run    (shows what it would make, spends nothing)
 """
@@ -35,9 +37,10 @@ MODELS = [m.strip() for m in os.environ.get("TTS_MODEL",
           "gemini-3.8-flash-tts,gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts").split(",") if m.strip()]
 STYLE = os.environ.get("TTS_STYLE", "").strip()
 LOOKBACK = int(os.environ.get("LOOKBACK", "25"))
-MAX_NEW = int(os.environ.get("MAX_NEW", "4"))
+MAX_NEW = int(os.environ.get("MAX_NEW", "10"))
 OUT_DIR = os.environ.get("OUT_DIR", HERE)
 TEXT_DIR = os.path.join(HERE, "texts")
+REDO_FILE = os.path.join(HERE, "redo.txt")
 CHUNK = 2800            # characters per request: kept small to stay well inside the model's limits
 RATE = 24000            # Gemini TTS returns 24 kHz, mono, 16-bit
 
@@ -89,7 +92,7 @@ def fetch_json(url):
         return json.load(r)
 
 
-def blog_posts():
+def blog_posts(lookback=LOOKBACK):
     """Newest first: [{slug, title, paragraphs}]"""
     posts, start = [], 1
     while True:
@@ -109,10 +112,21 @@ def blog_posts():
             if title:
                 paras.insert(0, title + ".")
             posts.append({"slug": slug, "title": title, "paragraphs": paras})
-        if len(entries) < 50 or (LOOKBACK and len(posts) >= LOOKBACK):
+        if len(entries) < 50 or (lookback and len(posts) >= lookback):
             break
         start += 50
-    return posts[:LOOKBACK] if LOOKBACK else posts
+    return posts[:lookback] if lookback else posts
+
+
+def read_redo():
+    if not os.path.exists(REDO_FILE):
+        return []
+    return [l.strip() for l in open(REDO_FILE, encoding="utf-8") if l.strip() and not l.strip().startswith("#")]
+
+
+def write_redo(slugs):
+    with open(REDO_FILE, "w", encoding="utf-8") as f:
+        f.write("".join(s + "\n" for s in slugs))
 
 
 def text_files():
@@ -254,9 +268,12 @@ def narrate(client, voice, item, path):
 def main():
     dry = "--dry-run" in sys.argv
     wanted = []
+    redo = read_redo()
     try:
         wanted += text_files()
-        wanted += blog_posts()
+        posts = blog_posts(0 if redo else LOOKBACK)
+        newest = posts[:LOOKBACK] if LOOKBACK else posts
+        wanted += newest + [p for p in posts if p["slug"] in redo and p not in newest]
     except Exception as err:
         print("Could not read the blog feed:", err)
         if not wanted:
@@ -266,12 +283,14 @@ def main():
         if item["slug"] in seen:
             continue
         seen.add(item["slug"])
-        if os.path.exists(os.path.join(OUT_DIR, item["slug"] + ".mp3")):
+        if os.path.exists(os.path.join(OUT_DIR, item["slug"] + ".mp3")) and item["slug"] not in redo:
             continue
         if len(" ".join(item["paragraphs"])) < 80:
             print("skipping %s: almost no text" % item["slug"])
             continue
         todo.append(item)
+    if redo:
+        print("%d still to re-record (redo.txt)" % len(redo))
     print("%d recording(s) missing: %s" % (len(todo), ", ".join(i["slug"] for i in todo) or "none"))
     if dry or not todo:
         return 0
@@ -287,6 +306,9 @@ def main():
         try:
             narrate(client, voice, item, os.path.join(OUT_DIR, item["slug"] + ".mp3"))
             made += 1
+            if item["slug"] in redo:
+                redo = [r for r in redo if r != item["slug"]]
+                write_redo(redo)
         except Exception as err:
             print("   failed:", err)
     print("made %d recording(s)" % made)
