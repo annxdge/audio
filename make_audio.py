@@ -164,34 +164,55 @@ def find_voice(client):
 
 
 _chosen = {"i": 0}            # which model in MODELS is working
+_style_inline = {"on": False}  # True if the model refuses the style field: the style is then given as a spoken-direction line
+
+
+def _request(client, model, voice, text):
+    """Asks Gemini for speech the same way the Vespera app does: the voice goes in speech_config as a prebuilt voice."""
+    from google.genai import types
+    part = {"text": text}
+    if STYLE and not _style_inline["on"]:
+        part["speech_metadata"] = {"style": STYLE}
+    elif STYLE:
+        part = {"text": "Read the following aloud in this style (do not read this line): %s\n\n%s" % (STYLE, text)}
+    config = types.GenerateContentConfig(
+        response_modalities=["AUDIO"],
+        speech_config=types.SpeechConfig(
+            voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))))
+    resp = client.models.generate_content(model=model, contents=[{"role": "user", "parts": [part]}], config=config)
+    data = b""
+    for p in (resp.candidates[0].content.parts or []):
+        blob = getattr(p, "inline_data", None)
+        if blob is not None and blob.data:
+            chunk = blob.data
+            if isinstance(chunk, str):
+                chunk = base64.b64decode(chunk)
+            data += chunk
+    if not data:
+        raise RuntimeError("no audio came back")
+    if data[:4] == b"RIFF":                  # a complete WAV: take the samples out of it
+        with wave.open(io.BytesIO(data)) as w:
+            return w.readframes(w.getnframes())
+    return data                              # already raw samples
 
 
 def synthesize(client, voice, text):
     """One piece of text -> raw 16-bit mono PCM at 24 kHz. Tries another model if one is unavailable."""
-    content = {"type": "text", "text": text}
-    if STYLE:
-        content["annotations"] = [{"type": "speech_metadata", "style": STYLE}]
     last = ""
     while _chosen["i"] < len(MODELS):
         model, moved = MODELS[_chosen["i"]], False
         for attempt in range(4):
             try:
-                interaction = client.interactions.create(
-                    model=model,
-                    input=[{"type": "user_input", "content": [content]}],
-                    response_format={"type": "audio"},
-                    generation_config={"speech_config": [{"voice": voice}]},
-                )
-                data = interaction.output_audio.data
-                if isinstance(data, str):
-                    data = base64.b64decode(data)
-                if data[:4] == b"RIFF":                  # a complete WAV: take the samples out of it
-                    with wave.open(io.BytesIO(data)) as w:
-                        return w.readframes(w.getnframes())
-                return data                              # already raw samples
+                return _request(client, model, voice, text)
             except Exception as err:
                 last = str(err)
                 low = last.lower()
+                if STYLE and not _style_inline["on"] and ("speech_metadata" in low or "speechmetadata" in low
+                                                           or "extra" in low and "permitted" in low):
+                    print("   this model does not take the style field; giving the style as a direction instead")
+                    _style_inline["on"] = True
+                    continue
                 if "not found" in low or "404" in low[:80]:
                     print("   %s is not available on this key; trying the next model" % model)
                     moved = True
