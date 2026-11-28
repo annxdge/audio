@@ -34,8 +34,18 @@ FEED = os.environ.get("BLOG_FEED", "https://www.anadegenaar.com/feeds/posts/defa
 VOICE_NAME = os.environ.get("VOICE_NAME", "Fola")
 VOICE_ID = os.environ.get("VOICE_ID", "").strip()
 MODELS = [m.strip() for m in os.environ.get("TTS_MODEL",
-          "gemini-3.8-flash-tts,gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts").split(",") if m.strip()]
+          "gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts,gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts").split(",") if m.strip()]
 STYLE = os.environ.get("TTS_STYLE", "").strip()
+# Vespera's "Close-Mic Warmth Chain", rebuilt with ffmpeg filters: low-mid proximity +1.4 dB at 220 Hz, sibilance
+# softener -3 dB at 6.2 kHz, velvet roll-off at 11.5 kHz, 18% tube saturation, quiet-room leveling (-22 dB, 2.6:1).
+# Set MASTERING=off to get the voice without it.
+MASTERING = os.environ.get("MASTERING", "on").strip().lower() not in ("off", "0", "no", "false")
+WARMTH_FILTER = ("lowshelf=f=220:g=1.4,"
+                 "equalizer=f=6200:t=q:w=2:g=-3,"
+                 "lowpass=f=11500:t=q:w=0.65,"
+                 "aeval='1.63*val(0)/(1+0.63*abs(val(0)))':c=same,"
+                 "acompressor=threshold=-22dB:ratio=2.6:knee=6:attack=15:release=180,"
+                 "volume=1.12,alimiter=limit=0.97")
 LOOKBACK = int(os.environ.get("LOOKBACK", "25"))
 MAX_NEW = int(os.environ.get("MAX_NEW", "10"))
 OUT_DIR = os.environ.get("OUT_DIR", HERE)
@@ -283,8 +293,11 @@ def to_mp3(pcm, path):
     with wave.open(tmp.name, "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(pcm)
     try:
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", tmp.name, "-ac", "1", "-b:a", "64k",
-                        "-codec:a", "libmp3lame", path], check=True)
+        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", tmp.name]
+        if MASTERING:
+            cmd += ["-af", WARMTH_FILTER]
+        cmd += ["-ac", "1", "-b:a", "64k", "-codec:a", "libmp3lame", path]
+        subprocess.run(cmd, check=True)
     finally:
         os.unlink(tmp.name)
 
