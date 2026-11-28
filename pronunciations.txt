@@ -4,4 +4,4 @@
 #   word ~ a note to the voice about how to say it (the word itself is kept)
 # The site text is not changed, only what the voice reads. After changing a line,
 # add the posts that use the word to redo.txt so they are recorded again.
-Degenaar = Dayhuhnahr
+Degenaar = Day-huhnahr
