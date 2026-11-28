@@ -1,5 +1,7 @@
 # How names should be said in the site recordings.
-# One per line:  word as written = how to say it
+# One per line, either:
+#   word = how to spell it for the voice
+#   word ~ a note to the voice about how to say it (the word itself is kept)
 # The site text is not changed, only what the voice reads. After changing a line,
 # add the posts that use the word to redo.txt so they are recorded again.
-Degenaar = Day-juh-nahr
+Degenaar ~ "Degenaar" is a Dutch surname. Say it the Dutch way: DAY-ghuh-nahr (IPA ˈdeːɣənaːr), stress on the first syllable, a soft throaty Dutch G like the ch in loch (not a J or a hard K), and a long aa as in father.
