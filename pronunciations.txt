@@ -1,0 +1,5 @@
+# How names should be said in the site recordings.
+# One per line:  word as written = how to say it
+# The site text is not changed, only what the voice reads. After changing a line,
+# add the posts that use the word to redo.txt so they are recorded again.
+Degenaar = Day-juh-nahr
