@@ -41,6 +41,7 @@ MAX_NEW = int(os.environ.get("MAX_NEW", "10"))
 OUT_DIR = os.environ.get("OUT_DIR", HERE)
 TEXT_DIR = os.path.join(HERE, "texts")
 REDO_FILE = os.path.join(HERE, "redo.txt")
+PRON_FILE = os.path.join(HERE, "pronunciations.txt")   # how names are said: one "word = how to say it" per line
 CHUNK = 2800            # characters per request: kept small to stay well inside the model's limits
 RATE = 24000            # Gemini TTS returns 24 kHz, mono, 16-bit
 
@@ -141,6 +142,29 @@ def text_files():
 
 
 # ---------------------------------------------------------------- the voice
+def load_pronunciations():
+    """pronunciations.txt: "Degenaar = Day-juh-nahr" makes every recording say the word that way (the site text is unchanged)."""
+    rules = []
+    if os.path.exists(PRON_FILE):
+        for line in open(PRON_FILE, encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            word, say = [x.strip() for x in line.split("=", 1)]
+            if word and say:
+                rules.append((re.compile(r"(?<!\w)%s(?!\w)" % re.escape(word), re.I), say))
+    return rules
+
+
+PRONOUNCE = load_pronunciations()
+
+
+def pronounce(text):
+    for rx, say in PRONOUNCE:
+        text = rx.sub(lambda m, say=say: say, text)
+    return text
+
+
 def chunks(paragraphs):
     """Groups paragraphs into pieces of up to CHUNK characters; a long paragraph is split at sentence ends."""
     pieces, cur = [], ""
@@ -260,7 +284,7 @@ def narrate(client, voice, item, path):
     pcm = b""
     for i, piece in enumerate(chunks(item["paragraphs"])):
         print("   part %d (%d characters)" % (i + 1, len(piece)))
-        pcm += (silence if pcm else b"") + synthesize(client, voice, piece)
+        pcm += (silence if pcm else b"") + synthesize(client, voice, pronounce(piece))
     to_mp3(pcm, path)
 
 
